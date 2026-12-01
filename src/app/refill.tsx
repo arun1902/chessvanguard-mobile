@@ -25,6 +25,7 @@ export default function RefillScreen() {
   const { showSuccess, showError } = useToast();
   const displayName = user?.name?.trim() || 'Student';
   const [plans, setPlans] = useState<PricingPlan[]>([]);
+  const [sessionBalance, setSessionBalance] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
@@ -46,9 +47,31 @@ export default function RefillScreen() {
     (async () => {
       try {
         await api.payments.reconcilePending().catch(() => undefined);
+
+        let isOneOnOne = false;
+        try {
+          const tokenResult = await api.payments.getSelfToken();
+          const token = (tokenResult as { token?: string })?.token;
+          if (token) {
+            const details = await api.payments.verifyToken(token);
+            if (!active) return;
+            isOneOnOne = Boolean(details.isOneOnOne);
+            if (typeof details.sessionBalance === 'number') {
+              setSessionBalance(details.sessionBalance);
+            }
+          }
+        } catch {
+          // Class-mode filter is best-effort; still show plans if token lookup fails.
+        }
+
         const result = await api.pricingPlans.list();
         if (!active) return;
-        const next = result.plans ?? [];
+        const next = (result.plans ?? []).filter((plan) => {
+          if (!plan.class_mode || plan.class_mode === 'both') return true;
+          return isOneOnOne
+            ? plan.class_mode === 'one_on_one'
+            : plan.class_mode === 'group';
+        });
         setPlans(next);
         if (next.length > 0) setSelectedPlanId(next[0].id);
       } catch {
@@ -70,7 +93,11 @@ export default function RefillScreen() {
         setLastSessionId(null);
         setCheckoutOptions(null);
         const credits = result.credits != null ? ` ${result.credits} sessions added.` : '';
-        showSuccess(`Payment confirmed.${credits}`);
+        showSuccess(
+          paymentsSessionId.startsWith('dev_refill_')
+            ? `Dev bypass:${credits || ' sessions added without Zoho payment.'}`
+            : `Payment confirmed.${credits}`,
+        );
       } catch (error) {
         showError(
           error instanceof ApiError
@@ -87,10 +114,6 @@ export default function RefillScreen() {
 
   const handlePay = useCallback(async () => {
     if (!selectedPlan || paying || confirming) return;
-    if (!isZohoConfigured()) {
-      showError('Zoho Payments is not configured. Set EXPO_PUBLIC_ZOHO_ACCOUNT_ID in .env.');
-      return;
-    }
 
     setPaying(true);
     setLastSessionId(null);
@@ -106,7 +129,18 @@ export default function RefillScreen() {
 
       setLastSessionId(session.payments_session_id);
 
-      if (session.amount > 0) {
+      const shouldSkipGateway =
+        Boolean(session.skip_payment)
+        || session.amount <= 0
+        || session.payments_session_id.startsWith('dev_refill_')
+        || session.payments_session_id.startsWith('cvcoin_refill_');
+
+      if (!shouldSkipGateway) {
+        if (!isZohoConfigured()) {
+          showError('Zoho Payments is not configured. Set EXPO_PUBLIC_ZOHO_ACCOUNT_ID in .env.');
+          setPaying(false);
+          return;
+        }
         setCheckoutOptions({
           payments_session_id: session.payments_session_id,
           amount: formatAmountForZoho(session.amount),
@@ -184,7 +218,9 @@ export default function RefillScreen() {
             <Text style={styles.activeBadgeText}>ACTIVE</Text>
           </View>
         </View>
-        <Text style={styles.sessions}>Sessions</Text>
+        <Text style={styles.sessions}>
+          {sessionBalance != null ? `${sessionBalance} Sessions` : 'Sessions'}
+        </Text>
         <View style={styles.profileRow}>
           <View style={styles.avatar}>
             <Text style={styles.avatarText}>{initialsFromName(displayName, 'S')}</Text>

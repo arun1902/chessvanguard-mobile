@@ -5,11 +5,33 @@ import { PrimaryButton, StudentCard, StudentPage } from '@/components/student/st
 import { Brand } from '@/constants/brand';
 import { useAuth } from '@/features/auth/session';
 import { api, ApiError } from '@/services/api';
+import type { NotificationChannel, NotificationType } from '@/services/api/types';
 
 const OTP_RESEND_SECONDS = 60;
 
 type PrefKey = 'email' | 'whatsapp' | 'inApp';
 type AccountMode = 'view' | 'edit' | 'otp';
+
+const PREF_CHANNELS: { key: PrefKey; channel: NotificationChannel }[] = [
+  { key: 'email', channel: 'email' },
+  { key: 'whatsapp', channel: 'whatsapp' },
+  { key: 'inApp', channel: 'in_app' },
+];
+const PREF_TYPES: NotificationType[] = [
+  'otp',
+  'welcome',
+  'activation',
+  'coach_invitation',
+  'forgot_password',
+  'payment_reminder',
+  'demo_booking',
+  'demo_reminder',
+  'tournament_result',
+  'tournament_missed',
+  'coach_cancellation',
+  'session_balance_low',
+  'general',
+];
 
 export default function ProfileScreen() {
   const { user } = useAuth();
@@ -19,6 +41,7 @@ export default function ProfileScreen() {
   const [otp, setOtp] = useState('');
   const [resendIn, setResendIn] = useState(0);
   const [saving, setSaving] = useState(false);
+  const [prefsSaving, setPrefsSaving] = useState(false);
   const [prefs, setPrefs] = useState<Record<PrefKey, boolean>>({
     email: true,
     whatsapp: true,
@@ -29,16 +52,30 @@ export default function ProfileScreen() {
     let active = true;
     (async () => {
       try {
-        const context = await api.userVerification.getMobileContext();
+        const [context, prefRaw] = await Promise.all([
+          api.userVerification.getMobileContext().catch(() => null),
+          api.notifications.getPreferences().catch(() => null),
+        ]);
         if (!active) return;
-        const mobile =
-          String(
-            (context as Record<string, unknown>).mobileNumber ??
-              (context as Record<string, unknown>).whatsappNumber ??
-              ''
-          ) || '';
-        setSavedWhatsapp(mobile);
-        setWhatsapp(mobile);
+        if (context) {
+          const mobile =
+            String(
+              (context as Record<string, unknown>).mobileNumber ??
+                (context as Record<string, unknown>).whatsappNumber ??
+                ''
+            ) || '';
+          setSavedWhatsapp(mobile);
+          setWhatsapp(mobile);
+        }
+        const preferences = prefRaw?.preferences ?? [];
+        if (preferences.length) {
+          const next = { email: true, whatsapp: true, inApp: true };
+          for (const item of PREF_CHANNELS) {
+            const matches = preferences.filter((pref) => pref.channel === item.channel);
+            next[item.key] = matches.length ? matches.some((pref) => pref.enabled) : true;
+          }
+          setPrefs(next);
+        }
       } catch {
         // Profile still works with auth identity if context is unavailable.
       }
@@ -54,8 +91,40 @@ export default function ProfileScreen() {
     return () => clearTimeout(timer);
   }, [resendIn]);
 
-  const toggle = (key: PrefKey) => {
-    setPrefs((current) => ({ ...current, [key]: !current[key] }));
+  const toggle = async (key: PrefKey) => {
+    const nextEnabled = !prefs[key];
+    const nextPrefs = { ...prefs, [key]: nextEnabled };
+    setPrefs(nextPrefs);
+    setPrefsSaving(true);
+    try {
+      const channel = PREF_CHANNELS.find((item) => item.key === key)?.channel;
+      if (!channel) return;
+      const preferences = PREF_TYPES.map((notification_type) => ({
+        channel,
+        notification_type,
+        enabled: nextEnabled,
+      }));
+      // Keep other channels' current UI state persisted as well.
+      for (const item of PREF_CHANNELS) {
+        if (item.key === key) continue;
+        for (const notification_type of PREF_TYPES) {
+          preferences.push({
+            channel: item.channel,
+            notification_type,
+            enabled: nextPrefs[item.key],
+          });
+        }
+      }
+      await api.notifications.updatePreferences(preferences);
+    } catch (err) {
+      setPrefs(prefs);
+      Alert.alert(
+        'Could not save',
+        err instanceof ApiError ? err.message : 'Notification preference update failed.'
+      );
+    } finally {
+      setPrefsSaving(false);
+    }
   };
 
   const startEdit = () => {
@@ -222,19 +291,25 @@ export default function ProfileScreen() {
           title="Email"
           description="Receive updates on your email address."
           enabled={prefs.email}
-          onToggle={() => toggle('email')}
+          onToggle={() => {
+            if (!prefsSaving) void toggle('email');
+          }}
         />
         <PrefRow
           title="WhatsApp"
           description="Receive updates on your verified WhatsApp number."
           enabled={prefs.whatsapp}
-          onToggle={() => toggle('whatsapp')}
+          onToggle={() => {
+            if (!prefsSaving) void toggle('whatsapp');
+          }}
         />
         <PrefRow
           title="In-app"
           description="Show updates in the notification bell."
           enabled={prefs.inApp}
-          onToggle={() => toggle('inApp')}
+          onToggle={() => {
+            if (!prefsSaving) void toggle('inApp');
+          }}
         />
       </StudentCard>
     </StudentPage>

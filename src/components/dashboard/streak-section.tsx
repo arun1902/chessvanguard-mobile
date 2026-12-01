@@ -2,9 +2,12 @@ import { SymbolView } from 'expo-symbols';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Brand } from '@/constants/brand';
-import { DEMO_STUDENT, DashboardColors } from '@/constants/dashboard';
+import { DashboardColors } from '@/constants/dashboard';
 
 type StreakSectionProps = {
+  currentStreak?: number;
+  longestStreak?: number;
+  loading?: boolean;
   onOpenPuzzles?: () => void;
 };
 
@@ -12,7 +15,12 @@ function formatDays(n: number) {
   return `${n} day${n === 1 ? '' : 's'}`;
 }
 
-export function StreakSection({ onOpenPuzzles }: StreakSectionProps) {
+export function StreakSection({
+  currentStreak = 0,
+  longestStreak = 0,
+  loading = false,
+  onOpenPuzzles,
+}: StreakSectionProps) {
   return (
     <View style={styles.section}>
       <View style={styles.card}>
@@ -26,8 +34,10 @@ export function StreakSection({ onOpenPuzzles }: StreakSectionProps) {
         <View style={styles.copy}>
           <Text style={styles.label}>Current Streak</Text>
           <Text style={styles.value}>
-            {formatDays(DEMO_STUDENT.currentStreak)}{' '}
-            <Text style={styles.accent}>— Solve today to start!</Text>
+            {loading ? '…' : formatDays(currentStreak)}{' '}
+            {!loading && currentStreak <= 0 ? (
+              <Text style={styles.accent}>— Solve today to start!</Text>
+            ) : null}
           </Text>
         </View>
       </View>
@@ -42,7 +52,7 @@ export function StreakSection({ onOpenPuzzles }: StreakSectionProps) {
         </View>
         <View style={styles.copy}>
           <Text style={styles.label}>Longest Streak</Text>
-          <Text style={styles.value}>{formatDays(DEMO_STUDENT.longestStreak)}</Text>
+          <Text style={styles.value}>{loading ? '…' : formatDays(longestStreak)}</Text>
           <Text style={styles.meta}>Personal best</Text>
         </View>
       </View>

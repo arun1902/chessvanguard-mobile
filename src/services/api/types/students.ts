@@ -2,6 +2,14 @@ import type { ClassType, PaginationParams } from '@/services/api/types/common';
 
 export type StudentStatus = 'Active' | 'Inactive' | 'Overdue' | 'Paused';
 
+export type StudentDisplayStatus =
+  | 'active'
+  | 'paused'
+  | 'low_balance'
+  | 'negative_balance'
+  | 'overdue_fees'
+  | 'coach_not_assigned';
+
 export type Student = {
   id: string;
   name: string;
@@ -10,8 +18,10 @@ export type Student = {
   parentEmail?: string;
   mobileNumber?: string;
   joiningDate?: string;
+  lastPaymentDate?: string | null;
   coachId?: string;
   status?: StudentStatus;
+  displayStatus?: StudentDisplayStatus | string;
   sessionBalance?: number;
   lowBalanceThreshold?: number;
   isOneOnOne?: boolean;

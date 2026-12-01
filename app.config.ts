@@ -3,6 +3,7 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 /**
  * Loads EXPO_PUBLIC_* into the Expo config so the app can read them
  * reliably via Constants (and process.env after a clean Metro start).
+ * Also ensures Android package is set for EAS APK / store builds.
  */
 export default ({ config }: ConfigContext): ExpoConfig => {
   const apiUrl =
@@ -16,6 +17,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     ...config,
     name: config.name ?? 'chessvanguard-mobile',
     slug: config.slug ?? 'chessvanguard-mobile',
+    android: {
+      ...(typeof config.android === 'object' && config.android ? config.android : {}),
+      package: 'com.chessvanguard.mobile',
+    },
     extra: {
       ...(typeof config.extra === 'object' && config.extra ? config.extra : {}),
       apiUrl,

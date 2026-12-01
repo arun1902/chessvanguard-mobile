@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ClassSessionCard } from '@/components/classes/class-session-card';
@@ -8,12 +9,14 @@ import { Brand } from '@/constants/brand';
 import { useAuth } from '@/features/auth/session';
 import { useMyClasses } from '@/hooks/use-my-classes';
 import { useNotifications } from '@/hooks/use-notifications';
+import { api } from '@/services/api';
 
 export default function CoachDashboardScreen() {
   const { user } = useAuth();
   const displayName = user?.name?.trim() || 'Coach';
   const { buckets, loading, error, refresh } = useMyClasses('All classes', 'All time');
   const { items: notifications } = useNotifications(10);
+  const [studentCount, setStudentCount] = useState<number | null>(null);
   const upcoming = buckets.Upcoming.slice(0, 3);
   const demoUpcoming = buckets.Upcoming.filter((item) => item.type === 'Demo').length;
   const bookingAlerts = notifications
@@ -29,10 +32,26 @@ export default function CoachDashboardScreen() {
     })
     .slice(0, 3);
 
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const result = await api.students.list({ page: 1, limit: 1 });
+        if (!active) return;
+        setStudentCount(typeof result.total === 'number' ? result.total : result.data?.length ?? 0);
+      } catch {
+        if (active) setStudentCount(null);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const stats = [
     {
       label: 'MY STUDENTS',
-      value: '—',
+      value: studentCount == null ? '—' : String(studentCount),
       hint: 'Open Students to manage your roster',
     },
     {
@@ -77,13 +96,27 @@ export default function CoachDashboardScreen() {
       ) : null}
 
       <View style={styles.stats}>
-        {stats.map((stat) => (
-          <CoachCard key={stat.label} style={styles.statCard}>
-            <Text style={styles.statLabel}>{stat.label}</Text>
-            <Text style={styles.statValue}>{stat.value}</Text>
-            <Text style={styles.statHint}>{stat.hint}</Text>
-          </CoachCard>
-        ))}
+        {stats.map((stat) => {
+          const card = (
+            <CoachCard style={styles.statCard}>
+              <Text style={styles.statLabel}>{stat.label}</Text>
+              <Text style={styles.statValue}>{stat.value}</Text>
+              <Text style={styles.statHint}>{stat.hint}</Text>
+            </CoachCard>
+          );
+          if (stat.label !== 'MY STUDENTS') {
+            return <View key={stat.label}>{card}</View>;
+          }
+          return (
+            <Pressable
+              key={stat.label}
+              onPress={() => router.push('/coach/students')}
+              accessibilityRole="button"
+              accessibilityLabel="Open assigned students">
+              {card}
+            </Pressable>
+          );
+        })}
       </View>
 
       <CoachCard style={styles.section}>

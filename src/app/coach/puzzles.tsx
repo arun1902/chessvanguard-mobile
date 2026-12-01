@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -22,6 +23,11 @@ export default function CoachPuzzlesScreen() {
     <CoachPage
       title="Puzzles"
       subtitle="Browse puzzles, manage themes, and assign them to your students.">
+      <PrimaryButton
+        label="Assign Puzzles"
+        onPress={() => router.push('/coach/assign-puzzle')}
+      />
+
       <View style={styles.tabs}>
         {TABS.map((item) => {
           const active = item === tab;
@@ -76,7 +82,10 @@ export default function CoachPuzzlesScreen() {
                 style={styles.input}
               />
             </View>
-            <PrimaryButton label="Search" onPress={() => undefined} />
+            <PrimaryButton
+              label="Search & Assign"
+              onPress={() => router.push('/coach/assign-puzzle')}
+            />
             <Pressable
               onPress={() => setCreateOpen(true)}
               style={styles.outlineButton}

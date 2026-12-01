@@ -14,7 +14,9 @@ export default function CoachLayout() {
       <CoachNotificationWatcher />
       <Stack screenOptions={{ headerShown: false, animation: 'slide_from_right' }}>
         <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
-        <Stack.Screen name="students" />
+        <Stack.Screen name="students/index" />
+        <Stack.Screen name="students/[studentId]" />
+        <Stack.Screen name="assign-puzzle" />
         <Stack.Screen name="puzzles" />
         <Stack.Screen name="classes" />
         <Stack.Screen name="tournament" />

@@ -24,6 +24,8 @@ export type RefillSession = {
   credits: number;
   baseAmount: number;
   cvCoinsToRedeem: number;
+  skip_payment?: boolean;
+  development_bypass?: boolean;
 };
 
 export type ConfirmRefillResponse = {

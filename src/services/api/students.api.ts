@@ -36,8 +36,8 @@ export const studentsApi = {
     http.put<ApiRecord>(E.update(studentId), payload),
   getMyChildren: () => http.get<ApiRecord>(E.myChildren),
 
-  /** Coach: list own students. */
-  list: (query: ListStudentsQuery = {}) => http.get<ApiRecord>(E.list, { query }),
+  /** Coach: list own students (coaches are scoped to their roster server-side). */
+  list: (query: ListStudentsQuery = {}) => http.get<Paginated<Student>>(E.list, { query }),
 
   // --- Attendance, credits & history ---
   /** Coach: log attendance + feedback for a student. */

@@ -18,9 +18,10 @@ export type AddThemePuzzlesPayload = { puzzle_ids: string[] };
 
 export type CreateAssignmentsPayload = {
   student_ids: string[];
-  theme_id: string;
-  puzzle_ids: string[];
-  due_date?: string;
+  /** Exactly one of theme_id or puzzle_ids must be set. */
+  theme_id?: number | null;
+  puzzle_ids?: string[] | null;
+  due_date: string;
 };
 
 export type RecordAttemptPayload = {
@@ -29,4 +30,7 @@ export type RecordAttemptPayload = {
   time_taken?: number;
 };
 
-export type TrainingAttemptPayload = RecordAttemptPayload & { puzzle_id: string };
+export type TrainingAttemptPayload = RecordAttemptPayload & {
+  /** Prefer camelCase — backend also accepts puzzle_id. */
+  puzzleId: string;
+};

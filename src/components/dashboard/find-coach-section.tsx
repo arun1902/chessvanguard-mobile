@@ -1,13 +1,53 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Brand } from '@/constants/brand';
-import { DEMO_COACH } from '@/constants/dashboard';
 
-type FindCoachSectionProps = {
-  onBookDemo?: () => void;
+export type FeaturedCoachCard = {
+  id: string;
+  name: string;
+  initial: string;
+  languages: string[];
+  bio: string;
+  priceLabel: string;
 };
 
-export function FindCoachSection({ onBookDemo }: FindCoachSectionProps) {
+type FindCoachSectionProps = {
+  coach?: FeaturedCoachCard | null;
+  loading?: boolean;
+  assignedCoachName?: string | null;
+  onBookDemo?: () => void;
+  onBrowseCoaches?: () => void;
+};
+
+export function FindCoachSection({
+  coach,
+  loading = false,
+  assignedCoachName,
+  onBookDemo,
+  onBrowseCoaches,
+}: FindCoachSectionProps) {
+  if (assignedCoachName) {
+    return (
+      <View style={styles.section}>
+        <View style={styles.header}>
+          <Text style={styles.title}>Your Coach</Text>
+          <Text style={styles.subtitle}>You&apos;re training with {assignedCoachName}.</Text>
+        </View>
+        <View style={styles.card}>
+          <Text style={styles.bio}>
+            Open Classes to join sessions, or browse more coaches anytime.
+          </Text>
+          <Pressable
+            onPress={onBrowseCoaches}
+            style={({ pressed }) => [styles.button, pressed ? styles.buttonPressed : null]}
+            accessibilityRole="button">
+            <Text style={styles.buttonText}>Browse Coaches</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.section}>
       <View style={styles.header}>
@@ -16,31 +56,48 @@ export function FindCoachSection({ onBookDemo }: FindCoachSectionProps) {
       </View>
 
       <View style={styles.card}>
-        <View style={styles.avatar}>
-          <Text style={styles.avatarText}>{DEMO_COACH.initial}</Text>
-        </View>
-
-        <View style={styles.body}>
-          <View style={styles.tags}>
-            {DEMO_COACH.languages.map((language) => (
-              <View key={language} style={styles.tag}>
-                <Text style={styles.tagText}>{language}</Text>
+        {loading ? (
+          <Text style={styles.bio}>Loading coaches…</Text>
+        ) : coach ? (
+          <>
+            <View style={styles.avatar}>
+              <Text style={styles.avatarText}>{coach.initial}</Text>
+            </View>
+            <View style={styles.body}>
+              <Text style={styles.coachName}>{coach.name}</Text>
+              <View style={styles.tags}>
+                {coach.languages.slice(0, 4).map((language) => (
+                  <View key={language} style={styles.tag}>
+                    <Text style={styles.tagText}>{language}</Text>
+                  </View>
+                ))}
               </View>
-            ))}
-          </View>
-          <Text style={styles.bio} numberOfLines={2}>
-            {DEMO_COACH.bio}
-          </Text>
-          <Text style={styles.price}>{DEMO_COACH.priceLabel}</Text>
-        </View>
-
-        <Pressable
-          onPress={onBookDemo}
-          style={({ pressed }) => [styles.button, pressed ? styles.buttonPressed : null]}
-          accessibilityRole="button"
-          accessibilityLabel="Book Demo">
-          <Text style={styles.buttonText}>Book Demo</Text>
-        </Pressable>
+              {coach.bio ? (
+                <Text style={styles.bio} numberOfLines={2}>
+                  {coach.bio}
+                </Text>
+              ) : null}
+              {coach.priceLabel ? <Text style={styles.price}>{coach.priceLabel}</Text> : null}
+            </View>
+            <Pressable
+              onPress={onBookDemo}
+              style={({ pressed }) => [styles.button, pressed ? styles.buttonPressed : null]}
+              accessibilityRole="button"
+              accessibilityLabel="Book Demo">
+              <Text style={styles.buttonText}>Book Demo</Text>
+            </Pressable>
+          </>
+        ) : (
+          <>
+            <Text style={styles.bio}>No featured coach right now. Browse the full list to book a demo.</Text>
+            <Pressable
+              onPress={onBrowseCoaches}
+              style={({ pressed }) => [styles.button, pressed ? styles.buttonPressed : null]}
+              accessibilityRole="button">
+              <Text style={styles.buttonText}>Browse Coaches</Text>
+            </Pressable>
+          </>
+        )}
       </View>
     </View>
   );
@@ -86,6 +143,11 @@ const styles = StyleSheet.create({
   },
   body: {
     gap: 8,
+  },
+  coachName: {
+    color: Brand.navy,
+    fontSize: 16,
+    fontWeight: '800',
   },
   tags: {
     flexDirection: 'row',
