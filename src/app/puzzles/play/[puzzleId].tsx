@@ -205,15 +205,16 @@ export default function PuzzlePlayScreen() {
     [user?.role]
   );
 
-  const completeSolved = useCallback(() => {
+  const completeSolved = useCallback(async () => {
     setSolved(true);
     setFeedback('Awesome! You solved it!');
     markQueueItemSolved(puzzle?.id || puzzleId);
     const timeTaken = elapsedRef.current;
+    // Await save so quest progress is updated before the student navigates back.
     if (assignmentRowId) {
-      void persistHomework(assignmentRowId, true, timeTaken);
+      await persistHomework(assignmentRowId, true, timeTaken);
     } else if (isPracticeMode && puzzle) {
-      void persistTraining(puzzle.id || puzzleId, true, timeTaken);
+      await persistTraining(puzzle.id || puzzleId, true, timeTaken);
     }
   }, [
     puzzle,
@@ -235,7 +236,7 @@ export default function PuzzlePlayScreen() {
         const played = playUCIMove(g, uci);
         if (!played) {
           // Broken puzzle continuation — don't leave the player stuck.
-          completeSolved();
+          void completeSolved();
           setInteractionLocked(false);
           opponentTimerRef.current = null;
           return;
@@ -277,7 +278,7 @@ export default function PuzzlePlayScreen() {
 
         const nextIndex = moveIndex + 1;
         if (nextIndex >= solutionMoves.length) {
-          completeSolved();
+          void completeSolved();
         } else {
           setMoveIndex(nextIndex);
           playOpponentMove(g, nextIndex, solutionMoves);

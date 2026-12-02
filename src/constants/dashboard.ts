@@ -45,6 +45,16 @@ export const DASHBOARD_STATIONS: DashboardStation[] = [
     borderColor: '#FED7AA',
   },
   {
+    id: 'puzzles',
+    title: 'Puzzle Quests',
+    description: 'Assigned quests & Practice Grounds',
+    badge: 'PLAY',
+    icon: { ios: 'puzzlepiece.fill', android: 'extension', web: 'extension' },
+    iconColor: '#D97706',
+    backgroundColor: '#FFFBEB',
+    borderColor: '#FDE68A',
+  },
+  {
     id: 'fame',
     title: 'My Hall of Fame',
     description: 'View your chess achievements & medals',

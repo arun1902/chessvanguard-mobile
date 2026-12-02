@@ -144,17 +144,42 @@ export function BookDemoModal({
         classType: 'Demo',
       });
 
+      const record =
+        result && typeof result === 'object' && !Array.isArray(result)
+          ? (result as Record<string, unknown>)
+          : null;
+      const nested =
+        record?.data && typeof record.data === 'object' && !Array.isArray(record.data)
+          ? (record.data as Record<string, unknown>)
+          : null;
+      const payload = nested ?? record;
+
+      const holdId =
+        (typeof payload?.holdId === 'string' && payload.holdId)
+        || (typeof payload?.hold_id === 'string' && payload.hold_id)
+        || '';
+      const paymentsSessionId =
+        (typeof payload?.payments_session_id === 'string' && payload.payments_session_id)
+        || (typeof payload?.paymentsSessionId === 'string' && payload.paymentsSessionId)
+        || '';
+      const amount = Number(payload?.amount);
+      const holdExpiresAt =
+        typeof payload?.holdExpiresAt === 'string'
+          ? payload.holdExpiresAt
+          : typeof payload?.hold_expires_at === 'string'
+            ? payload.hold_expires_at
+            : undefined;
       const requiresPayment = Boolean(
-        result && typeof result === 'object' && 'requiresPayment' in result && result.requiresPayment,
+        payload?.requiresPayment === true
+        || payload?.requires_payment === true
+        || (holdId && paymentsSessionId),
       );
 
       if (requiresPayment) {
-        const paid = result as Extract<typeof result, { requiresPayment: true }>;
-        if (!paid.payments_session_id || !paid.holdId) {
+        if (!paymentsSessionId || !holdId) {
           setError('Payment session is unavailable. Please try again.');
           return;
         }
-        const amount = Number(paid.amount);
         if (!Number.isFinite(amount) || amount <= 0) {
           setError('Payment amount is unavailable. Please try again.');
           return;
@@ -162,13 +187,27 @@ export function BookDemoModal({
         onBooked({
           requiresPayment: true,
           amount,
-          holdId: paid.holdId,
-          payments_session_id: paid.payments_session_id,
-          holdExpiresAt: paid.holdExpiresAt,
+          holdId,
+          payments_session_id: paymentsSessionId,
+          holdExpiresAt,
           scheduledDate,
           time: formatDisplayTime(selectedSlot.time),
         });
         onClose();
+        return;
+      }
+
+      // Free confirm only when backend returns a completed booking (no payment session).
+      // If the response looks empty/unknown, do not treat it as a successful free book.
+      const looksConfirmed = Boolean(
+        payload
+        && (payload.isActive === true
+          || payload.id
+          || payload.bookingId
+          || payload.classType === 'Demo'),
+      );
+      if (!looksConfirmed) {
+        setError('Demo was not confirmed. Please try again or complete payment if prompted.');
         return;
       }
 

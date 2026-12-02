@@ -112,7 +112,11 @@ export default function ClassesScreen() {
               key={`${item.id}-${item.scheduledDate}`}
               item={item}
               perspective="student"
-              footer={activeTab === 'Upcoming' ? <JoinClassButton item={item} /> : undefined}
+              footer={
+                activeTab === 'Upcoming' ? (
+                  <JoinClassButton item={item} label="Join Meeting" />
+                ) : undefined
+              }
             />
           ))
         : null}

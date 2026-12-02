@@ -8,7 +8,7 @@ import { Brand } from '@/constants/brand';
 import { api, ApiError, type ClassItem } from '@/services/api';
 import { parseTimeTo24h } from '@/utils/time';
 
-const FIVE_MINUTES_MS = 5 * 60 * 1000;
+const JOIN_WINDOW_MS = 60 * 60 * 1000; // Start/join opens 60 minutes before class
 
 type StartClassButtonProps = {
   item: ClassItem;
@@ -44,7 +44,7 @@ export function StartClassButton({ item, fallbackMeetLink, compact }: StartClass
     () => classStartMs(item.scheduledDate, item.time),
     [item.scheduledDate, item.time],
   );
-  const withinWindow = now >= startAt - FIVE_MINUTES_MS;
+  const withinWindow = now >= startAt - JOIN_WINDOW_MS;
   const displayLink = meetLink || fallbackMeetLink?.trim() || null;
 
   useEffect(() => {

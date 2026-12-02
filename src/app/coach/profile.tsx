@@ -1,6 +1,20 @@
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CoachCard, CoachPage, PrimaryButton } from '@/components/coach/coach-page';
 import { OptionSheet } from '@/components/student/option-sheet';
@@ -13,8 +27,29 @@ import {
 } from '@/constants/coach';
 import { useAuth } from '@/features/auth/session';
 import { api, ApiError, type CoachTiming, type DayOfWeek, type TimingType } from '@/services/api';
+import {
+  cacheCoachProfilePhoto,
+  clearCachedCoachProfilePhoto,
+  coachProfilePhotoCachePath,
+  hasStoredProfilePictureKey,
+  isDisplayableImageUri,
+  readCachedCoachProfilePhoto,
+  resolveRemoteProfilePictureUrl,
+  uploadLocalFileToUrl,
+} from '@/utils/coach-profile-photo';
 import { initialsFromName } from '@/utils/format';
 import { formatTime12h, parseTimeTo24h, sortTimeLabels12h } from '@/utils/time';
+
+const MAX_PROFILE_BYTES = 5 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+
+function guessMimeFromUri(uri: string, fallback = 'image/jpeg') {
+  const lower = uri.toLowerCase();
+  if (lower.includes('.png')) return 'image/png';
+  if (lower.includes('.webp')) return 'image/webp';
+  if (lower.includes('.jpg') || lower.includes('.jpeg')) return 'image/jpeg';
+  return fallback;
+}
 
 type PrefKey = 'email' | 'whatsapp' | 'inApp';
 type EditSection = 'profile' | 'personal' | 'teaching' | 'credentials' | null;
@@ -105,57 +140,305 @@ export default function CoachProfileScreen() {
     whatsapp: true,
     inApp: true,
   });
+  const [profilePictureUrl, setProfilePictureUrl] = useState<string | null>(null);
+  const [localPreviewUri, setLocalPreviewUri] = useState<string | null>(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [photoSheetOpen, setPhotoSheetOpen] = useState(false);
+  const [imageLoadFailed, setImageLoadFailed] = useState(false);
+  const [photoReady, setPhotoReady] = useState(false);
 
   const avatarInitials = initialsFromName(name || user?.name || '', 'S');
   const email = user?.email?.trim() || '';
+  const experienceYears = Number(experience) || 0;
 
-  useEffect(() => {
+  const loadProfile = useCallback(async () => {
     if (!user?.id) return;
-    let active = true;
-    (async () => {
+    try {
+      const [profile, timingsResult] = await Promise.all([
+        api.coaches.getDetails(user.id),
+        api.coaches.getMyTimings().catch(() => ({ timings: [] as CoachTiming[] })),
+      ]);
+
+      const nextName = String(profile.name || user.name || '').trim();
+      const nextMobile = normalizeMobile(String(profile.mobileNumber || ''));
+      setName(nextName);
+      setSpecialization(String(profile.specialization || ''));
+      setMobile(nextMobile);
+      setSavedMobile(nextMobile);
+      setExperience(String(profile.experienceYears ?? 0));
+      setAbout(String(profile.bio || ''));
+      setEducation(String(profile.education || ''));
+      setLanguages(Array.isArray(profile.languages) ? profile.languages.map(String) : []);
+      setFideId(String(profile.fideId || ''));
+      setLichess(String(profile.lichessId || ''));
+      setChessCom(String(profile.chessComId || ''));
+
+      const hasKey = hasStoredProfilePictureKey(profile.profilePicture);
+      // Only real http(s) URLs — never treat storage keys as image URIs.
+      const remoteUrl = resolveRemoteProfilePictureUrl(
+        profile.profilePictureSignedUrl,
+        profile.profilePicture,
+      );
+      // Auth user id and coach entity id can differ — check both cache keys.
+      const coachEntityId = String(profile.id || '').trim();
+      const cached =
+        (await readCachedCoachProfilePhoto(user.id)) ||
+        (coachEntityId && coachEntityId !== user.id
+          ? await readCachedCoachProfilePhoto(coachEntityId)
+          : null);
+
+      setImageLoadFailed(false);
+
+      if (!hasKey && !cached) {
+        setProfilePictureUrl(null);
+        setLocalPreviewUri(null);
+        await clearCachedCoachProfilePhoto(user.id);
+        if (coachEntityId && coachEntityId !== user.id) {
+          await clearCachedCoachProfilePhoto(coachEntityId);
+        }
+      } else if (cached || remoteUrl) {
+        setProfilePictureUrl(remoteUrl);
+        setLocalPreviewUri(cached);
+      } else {
+        // DB key exists (e.g. mock GCS) with nothing displayable yet.
+        setProfilePictureUrl(null);
+        setLocalPreviewUri(null);
+      }
+
+      if (nextName && nextName !== user.name) {
+        void updateUser({ name: nextName });
+      }
+
+      const timings =
+        (timingsResult as { timings?: CoachTiming[] }).timings ??
+        profile.weekly_timings ??
+        [];
+      setWeeklyTimings(timings);
+      const maps = timingsToSlotMaps(timings);
+      setRegularSlots(maps.regular);
+      setDemoSlots(maps.demo);
+    } catch {
+      if (user.name?.trim()) setName(user.name.trim());
+    } finally {
+      setPhotoReady(true);
+    }
+  }, [updateUser, user]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadProfile();
+    }, [loadProfile]),
+  );
+
+  const buildCoachUpdatePayload = useCallback(
+    (profilePicture: string | null) => {
+      const timingsForUpdate =
+        weeklyTimings.length > 0
+          ? weeklyTimings.map(({ id, day: timingDay, time: timingTime, type, label }) => ({
+              ...(id ? { id } : {}),
+              day: timingDay,
+              time: timingTime,
+              type,
+              ...(label ? { label } : {}),
+            }))
+          : slotMapsToTimings(regularSlots, demoSlots).map(
+              ({ day: timingDay, time: timingTime, type }) => ({
+                day: timingDay,
+                time: timingTime,
+                type,
+              }),
+            );
+
+      return {
+        name: (name || user?.name || 'Coach').trim(),
+        email: email || user?.email || '',
+        specialization: specialization.trim() || 'General Chess',
+        mobileNumber: savedMobile || undefined,
+        weekly_timings: timingsForUpdate,
+        languages,
+        bio: about.trim() || undefined,
+        education: education.trim() || undefined,
+        experienceYears: Number(experience) || 0,
+        profilePicture,
+      };
+    },
+    [
+      weeklyTimings,
+      regularSlots,
+      demoSlots,
+      name,
+      user?.name,
+      user?.email,
+      email,
+      specialization,
+      savedMobile,
+      languages,
+      about,
+      education,
+      experience,
+    ],
+  );
+
+  const uploadProfilePicture = useCallback(
+    async (asset: ImagePicker.ImagePickerAsset) => {
+      if (!user?.id) return;
+      const mime = (asset.mimeType || guessMimeFromUri(asset.uri)).toLowerCase();
+      if (!ALLOWED_IMAGE_TYPES.has(mime)) {
+        showError('Please choose a JPG, PNG, or WEBP image.');
+        return;
+      }
+      if ((asset.fileSize ?? 0) > MAX_PROFILE_BYTES) {
+        showError('Image must be under 5 MB.');
+        return;
+      }
+
+      setPhotoUploading(true);
+      setImageLoadFailed(false);
+      const cachedUri = await cacheCoachProfilePhoto(user.id, asset.uri, asset.base64);
+      const previewUri = cachedUri || asset.uri;
+      setLocalPreviewUri(previewUri);
+      setProfilePictureUrl(null);
+      setPhotoReady(true);
+
       try {
-        const [profile, timingsResult] = await Promise.all([
-          api.coaches.getDetails(user.id),
-          api.coaches.getMyTimings().catch(() => ({ timings: [] as CoachTiming[] })),
-        ]);
-        if (!active) return;
-
-        const nextName = String(profile.name || user.name || '').trim();
-        const nextMobile = normalizeMobile(String(profile.mobileNumber || ''));
-        setName(nextName);
-        setSpecialization(String(profile.specialization || ''));
-        setMobile(nextMobile);
-        setSavedMobile(nextMobile);
-        setExperience(String(profile.experienceYears ?? 0));
-        setAbout(String(profile.bio || ''));
-        setEducation(String(profile.education || ''));
-        setLanguages(Array.isArray(profile.languages) ? profile.languages.map(String) : []);
-        setFideId(String(profile.fideId || ''));
-        setLichess(String(profile.lichessId || ''));
-        setChessCom(String(profile.chessComId || ''));
-
-        if (nextName && nextName !== user.name) {
-          void updateUser({ name: nextName });
+        const uploadInfo = await api.coaches.getProfilePictureUploadUrl({
+          coachId: user.id,
+          contentType: mime,
+        });
+        const uploadUrl = String(uploadInfo.uploadUrl || uploadInfo.url || '');
+        const fileName = String(uploadInfo.fileName || uploadInfo.key || '');
+        const isMock = Boolean(uploadInfo.isMock);
+        if (!fileName) {
+          throw new Error('Upload URL unavailable.');
         }
 
-        const timings =
-          (timingsResult as { timings?: CoachTiming[] }).timings ??
-          profile.weekly_timings ??
-          [];
-        setWeeklyTimings(timings);
-        const maps = timingsToSlotMaps(timings);
-        setRegularSlots(maps.regular);
-        setDemoSlots(maps.demo);
-      } catch {
-        if (!active) return;
-        // Fall back to auth name so avatar is still correct.
-        if (user.name?.trim()) setName(user.name.trim());
+        if (!isMock) {
+          if (!uploadUrl) throw new Error('Upload URL unavailable.');
+          // Upload the on-disk cache file (not a data: preview URI).
+          const diskPath = coachProfilePhotoCachePath(user.id) || asset.uri;
+          await uploadLocalFileToUrl(diskPath, uploadUrl, mime);
+        }
+
+        await api.coaches.update(user.id, buildCoachUpdatePayload(fileName));
+        showSuccess('Profile picture updated!');
+        await loadProfile();
+        // If mock/local storage has no signed URL, keep showing the cached preview.
+        setLocalPreviewUri((current) => current || previewUri);
+      } catch (error) {
+        showError(
+          error instanceof ApiError
+            ? error.message
+            : error instanceof Error
+              ? error.message
+              : 'Failed to upload profile picture.',
+        );
+        // Keep local cache preview so the user still sees the chosen photo.
+      } finally {
+        setPhotoUploading(false);
       }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [updateUser, user?.id, user?.name]);
+    },
+    [user, showError, showSuccess, loadProfile, buildCoachUpdatePayload],
+  );
+
+  const removeProfilePicture = useCallback(async () => {
+    if (!user?.id || photoUploading) return;
+    setPhotoSheetOpen(false);
+    setPhotoUploading(true);
+    try {
+      await api.coaches.update(user.id, buildCoachUpdatePayload(null));
+      await clearCachedCoachProfilePhoto(user.id);
+      setLocalPreviewUri(null);
+      setProfilePictureUrl(null);
+      setImageLoadFailed(false);
+      showSuccess('Profile picture removed.');
+      await loadProfile();
+    } catch (error) {
+      showError(
+        error instanceof ApiError
+          ? error.message
+          : error instanceof Error
+            ? error.message
+            : 'Failed to remove profile picture.',
+      );
+    } finally {
+      setPhotoUploading(false);
+    }
+  }, [user, photoUploading, buildCoachUpdatePayload, showSuccess, showError, loadProfile]);
+
+  const confirmRemoveProfilePicture = useCallback(() => {
+    Alert.alert('Remove photo?', 'Your profile will show initials instead.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: () => void removeProfilePicture(),
+      },
+    ]);
+  }, [removeProfilePicture]);
+
+  const pickFromLibrary = useCallback(async () => {
+    setPhotoSheetOpen(false);
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      showError('Photo library permission is required to update your picture.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.85,
+      exif: false,
+      base64: true,
+    });
+    if (result.canceled || !result.assets?.[0]) return;
+    await uploadProfilePicture(result.assets[0]);
+  }, [showError, uploadProfilePicture]);
+
+  const pickFromCamera = useCallback(async () => {
+    setPhotoSheetOpen(false);
+    const permission = await ImagePicker.requestCameraPermissionsAsync();
+    if (!permission.granted) {
+      showError('Camera permission is required to take a profile picture.');
+      return;
+    }
+    const result = await ImagePicker.launchCameraAsync({
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.85,
+      exif: false,
+      base64: true,
+    });
+    if (result.canceled || !result.assets?.[0]) return;
+    await uploadProfilePicture(result.assets[0]);
+  }, [showError, uploadProfilePicture]);
+
+  const remotePictureUrl = isDisplayableImageUri(profilePictureUrl) ? profilePictureUrl.trim() : null;
+  const localPictureUrl = isDisplayableImageUri(localPreviewUri) ? localPreviewUri.trim() : null;
+  // Prefer local file (stable) over remote signed URL (can 403 / flicker on mock).
+  const displayedPictureUrl =
+    localPictureUrl || (!imageLoadFailed && remotePictureUrl) || null;
+  const canShowImage = Boolean(displayedPictureUrl);
+  // Bottom sheet Remove Photo — enabled once profile hydrate finishes.
+  const canRemovePhoto = photoReady && !photoUploading;
+
+  const openPhotoOptions = useCallback(() => {
+    if (photoUploading) return;
+    if (Platform.OS === 'ios') {
+      Alert.alert('Update profile photo', 'Choose an option', [
+        { text: 'Take Photo', onPress: () => void pickFromCamera() },
+        { text: 'Choose from Library', onPress: () => void pickFromLibrary() },
+        {
+          text: 'Remove Photo',
+          style: 'destructive' as const,
+          onPress: confirmRemoveProfilePicture,
+        },
+        { text: 'Cancel', style: 'cancel' },
+      ]);
+      return;
+    }
+    setPhotoSheetOpen(true);
+  }, [photoUploading, pickFromCamera, pickFromLibrary, confirmRemoveProfilePicture]);
 
   const activeSlots = teachingTab === 'regular' ? regularSlots : demoSlots;
   const regularCount = useMemo(
@@ -407,22 +690,70 @@ export default function CoachProfileScreen() {
           </View>
         ) : (
           <View style={styles.profileView}>
-            <View style={styles.avatarWrap}>
+            <Pressable
+              onPress={openPhotoOptions}
+              disabled={photoUploading}
+              style={styles.avatarWrap}
+              accessibilityRole="button"
+              accessibilityLabel="Change profile photo">
               <View style={styles.avatar}>
-                <Text style={styles.avatarText}>{avatarInitials}</Text>
+                {canShowImage && displayedPictureUrl ? (
+                  <Image
+                    source={{ uri: displayedPictureUrl }}
+                    style={styles.avatarImage}
+                    contentFit="cover"
+                    transition={0}
+                    cachePolicy="none"
+                    onError={() => {
+                      // If local was showing and failed, drop it; otherwise fall back local ← remote.
+                      if (localPictureUrl && displayedPictureUrl === localPictureUrl) {
+                        setLocalPreviewUri(null);
+                        if (remotePictureUrl) {
+                          setImageLoadFailed(false);
+                        } else {
+                          setImageLoadFailed(true);
+                        }
+                        return;
+                      }
+                      // Remote failed — keep/use local cache.
+                      setImageLoadFailed(true);
+                      void (async () => {
+                        if (!user?.id) return;
+                        const cached = await readCachedCoachProfilePhoto(user.id);
+                        if (cached) setLocalPreviewUri(cached);
+                      })();
+                    }}
+                  />
+                ) : (
+                  <Text style={styles.avatarText}>{avatarInitials}</Text>
+                )}
+                {photoUploading ? (
+                  <View style={styles.avatarOverlay}>
+                    <ActivityIndicator color={Brand.white} />
+                  </View>
+                ) : null}
               </View>
-              <View style={styles.cameraBadge}>
+              <View style={styles.cameraBadge} pointerEvents="none">
                 <SymbolView
                   name={{ ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' }}
-                  size={12}
-                  tintColor={Brand.gold}
+                  size={14}
+                  tintColor={Brand.white}
                 />
               </View>
-            </View>
+            </Pressable>
             <View style={styles.profileCopy}>
               <Text style={styles.coachName}>{name || 'Coach'}</Text>
               <Text style={styles.spec}>{specialization || 'General Chess'}</Text>
-              <Text style={styles.expPlain}>{experience || '0'}</Text>
+              {experienceYears > 0 ? (
+                <View style={styles.expBadge}>
+                  <Text style={styles.expBadgeText}>
+                    {experienceYears} year{experienceYears === 1 ? '' : 's'} experience
+                  </Text>
+                </View>
+              ) : (
+                <Text style={styles.expPlain}>No experience listed</Text>
+              )}
+              <Text style={styles.photoHint}>Tap photo to update</Text>
             </View>
           </View>
         )}
@@ -722,6 +1053,71 @@ export default function CoachProfileScreen() {
         searchable
         searchPlaceholder="Search time (e.g. PM)"
       />
+
+      <Modal
+        visible={photoSheetOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setPhotoSheetOpen(false)}>
+        <Pressable style={styles.photoSheetBackdrop} onPress={() => setPhotoSheetOpen(false)}>
+          <SafeAreaView edges={['bottom']} style={styles.photoSheetSafe}>
+            <Pressable style={styles.photoSheet} onPress={(e) => e.stopPropagation()}>
+              <View style={styles.photoSheetHandle} />
+              <Text style={styles.photoSheetTitle}>Update profile photo</Text>
+              <Text style={styles.photoSheetSubtitle}>
+                Take a new photo, choose one from your gallery, or remove the current photo.
+              </Text>
+              <Pressable
+                onPress={() => void pickFromCamera()}
+                style={styles.photoSheetAction}
+                accessibilityRole="button">
+                <View style={styles.photoSheetIcon}>
+                  <SymbolView
+                    name={{ ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' }}
+                    size={18}
+                    tintColor={Brand.navy}
+                  />
+                </View>
+                <Text style={styles.photoSheetActionText}>Take Photo</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void pickFromLibrary()}
+                style={styles.photoSheetAction}
+                accessibilityRole="button">
+                <View style={styles.photoSheetIcon}>
+                  <SymbolView
+                    name={{ ios: 'photo.on.rectangle', android: 'photo_library', web: 'photo_library' }}
+                    size={18}
+                    tintColor={Brand.navy}
+                  />
+                </View>
+                <Text style={styles.photoSheetActionText}>Choose from Library</Text>
+              </Pressable>
+              <Pressable
+                onPress={confirmRemoveProfilePicture}
+                disabled={!canRemovePhoto}
+                style={[styles.photoSheetAction, styles.photoSheetDanger]}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !canRemovePhoto }}>
+                <View style={[styles.photoSheetIcon, styles.photoSheetDangerIcon]}>
+                  <SymbolView
+                    name={{ ios: 'trash.fill', android: 'delete', web: 'delete' }}
+                    size={18}
+                    tintColor={Brand.error}
+                  />
+                </View>
+                <Text style={styles.photoSheetDangerText}>Remove Photo</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setPhotoSheetOpen(false)}
+                style={styles.photoSheetCancel}
+                accessibilityRole="button">
+                <Text style={styles.photoSheetCancelText}>Cancel</Text>
+              </Pressable>
+            </Pressable>
+          </SafeAreaView>
+        </Pressable>
+      </Modal>
     </CoachPage>
   );
 }
@@ -879,34 +1275,53 @@ const styles = StyleSheet.create({
     position: 'relative',
   },
   avatar: {
-    width: 72,
-    height: 72,
-    borderRadius: 14,
+    width: 96,
+    height: 96,
+    borderRadius: 22,
     backgroundColor: '#FEF3C7',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: Brand.border,
+  },
+  avatarImage: {
+    width: '100%',
+    height: '100%',
+  },
+  avatarOverlay: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   cameraBadge: {
     position: 'absolute',
-    right: -4,
-    bottom: -4,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    backgroundColor: Brand.white,
-    borderWidth: 1.5,
-    borderColor: Brand.gold,
+    right: -2,
+    bottom: -2,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: Brand.gold,
+    borderWidth: 3,
+    borderColor: Brand.white,
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 3,
   },
   avatarText: {
     color: Brand.gold,
-    fontSize: 28,
+    fontSize: 34,
     fontWeight: '800',
   },
   profileCopy: {
     flex: 1,
-    gap: 2,
+    gap: 4,
+    minWidth: 0,
   },
   coachName: {
     color: Brand.navy,
@@ -918,10 +1333,114 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   expPlain: {
-    color: Brand.navy,
-    fontSize: 18,
-    fontWeight: '800',
+    color: Brand.subtitle,
+    fontSize: 13,
+    fontWeight: '600',
     marginTop: 2,
+  },
+  expBadge: {
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    backgroundColor: '#DBEAFE',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    marginTop: 2,
+  },
+  expBadgeText: {
+    color: '#1D4ED8',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  photoHint: {
+    color: Brand.muted,
+    fontSize: 12,
+    marginTop: 2,
+  },
+  photoSheetBackdrop: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+  },
+  photoSheetSafe: {
+    width: '100%',
+  },
+  photoSheet: {
+    backgroundColor: Brand.white,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 16,
+    gap: 10,
+  },
+  photoSheetHandle: {
+    alignSelf: 'center',
+    width: 40,
+    height: 4,
+    borderRadius: 999,
+    backgroundColor: Brand.border,
+    marginBottom: 4,
+  },
+  photoSheetTitle: {
+    color: Brand.navy,
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  photoSheetSubtitle: {
+    color: Brand.subtitle,
+    fontSize: 13,
+    lineHeight: 18,
+    marginBottom: 4,
+  },
+  photoSheetAction: {
+    minHeight: 52,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Brand.border,
+    backgroundColor: Brand.page,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  photoSheetIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FEF3C7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  photoSheetActionText: {
+    color: Brand.navy,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  photoSheetDanger: {
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+  },
+  photoSheetDangerIcon: {
+    backgroundColor: '#FEE2E2',
+  },
+  photoSheetDangerText: {
+    color: Brand.error,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  photoSheetCancel: {
+    minHeight: 48,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: Brand.gold,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 2,
+  },
+  photoSheetCancelText: {
+    color: Brand.gold,
+    fontWeight: '800',
+    fontSize: 14,
   },
   infoGrid: {
     flexDirection: 'row',

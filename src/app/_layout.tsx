@@ -34,6 +34,7 @@ export default function RootLayout() {
               <Stack.Screen name="coaches" />
               <Stack.Screen name="classes" />
               <Stack.Screen name="tournaments" />
+              <Stack.Screen name="tournament-register/[id]" />
               <Stack.Screen name="puzzles" />
               <Stack.Screen name="refill" />
               <Stack.Screen name="refer" />

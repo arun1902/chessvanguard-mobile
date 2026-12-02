@@ -9,6 +9,10 @@ import {
 } from 'react-native';
 
 import { ZohoCheckoutModal } from '@/components/payments/zoho-checkout-modal';
+import {
+  PendingDemoPaymentCard,
+  type PendingDemoReservation,
+} from '@/components/payments/pending-demo-payment';
 import { BookDemoModal } from '@/components/student/book-demo-modal';
 import { OptionSheet, SelectField } from '@/components/student/option-sheet';
 import { PrimaryButton, StudentCard, StudentPage } from '@/components/student/student-page';
@@ -18,6 +22,7 @@ import { useAuth } from '@/features/auth/session';
 import { api, ApiError, type AvailableCoach } from '@/services/api';
 import {
   formatAmountForZoho,
+  formatPhoneForZoho,
   isZohoConfigured,
   type ZohoCheckoutOptions,
 } from '@/utils/zoho-payments';
@@ -30,6 +35,36 @@ type PendingDemoPayment = {
   scheduledDate: string;
   time: string;
 };
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function readString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function parsePendingReservation(payload: unknown): PendingDemoReservation | null {
+  const root = asRecord(payload);
+  const reservation = asRecord(root?.reservation) ?? root;
+  if (!reservation) return null;
+  const id = readString(reservation.id);
+  const timingId = readString(reservation.timingId);
+  const holdExpiresAt = readString(reservation.holdExpiresAt);
+  if (!id || !timingId || !holdExpiresAt) return null;
+  return {
+    id,
+    timingId,
+    coachName: readString(reservation.coachName) || undefined,
+    scheduledDate: readString(reservation.scheduledDate) || undefined,
+    classType: readString(reservation.classType) || undefined,
+    payments_session_id: readString(reservation.payments_session_id) || undefined,
+    amount: Number.isFinite(Number(reservation.amount)) ? Number(reservation.amount) : undefined,
+    holdExpiresAt,
+  };
+}
 
 const EXPERIENCE_OPTIONS = [
   'Any Experience',
@@ -75,10 +110,21 @@ export default function CoachesScreen() {
   const [pendingPayment, setPendingPayment] = useState<PendingDemoPayment | null>(null);
   const [checkoutOptions, setCheckoutOptions] = useState<ZohoCheckoutOptions | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [heldReservation, setHeldReservation] = useState<PendingDemoReservation | null>(null);
+  const [studentPhone, setStudentPhone] = useState<string | null>(null);
 
   const [coaches, setCoaches] = useState<AvailableCoach[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  const loadPendingBooking = useCallback(async () => {
+    try {
+      const resp = await api.students.getMyPendingBooking();
+      setHeldReservation(parsePendingReservation(resp));
+    } catch {
+      setHeldReservation(null);
+    }
+  }, []);
 
   const loadCoaches = useCallback(async () => {
     if (!token) {
@@ -108,8 +154,24 @@ export default function CoachesScreen() {
   }, [token, demoDate]);
 
   useEffect(() => {
-    void loadCoaches();
-  }, [loadCoaches]);
+    const timer = setTimeout(() => {
+      void loadCoaches();
+      void loadPendingBooking();
+      if (!user?.id) return;
+      void api.students
+        .getDetails(user.id)
+        .then((details) => {
+          const record = asRecord(details);
+          const phone =
+            readString(record?.mobileNumber)
+            || readString(record?.phone)
+            || readString(asRecord(record?.parent)?.mobileNumber);
+          setStudentPhone(phone || null);
+        })
+        .catch(() => undefined);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [loadCoaches, loadPendingBooking, user?.id]);
 
   const coachNames = useMemo(
     () => ['All coaches', ...coaches.map((coach) => coach.name)],
@@ -190,7 +252,9 @@ export default function CoachesScreen() {
         await api.students.verifyAndConfirmBooking(user.id, holdId);
         setPendingPayment(null);
         setCheckoutOptions(null);
+        setHeldReservation(null);
         showSuccess(`Demo booked for ${scheduledDate} at ${time}.`);
+        void loadPendingBooking();
       } catch (error) {
         showError(
           error instanceof ApiError
@@ -201,7 +265,7 @@ export default function CoachesScreen() {
         setConfirming(false);
       }
     },
-    [showError, showSuccess, user?.id],
+    [loadPendingBooking, showError, showSuccess, user],
   );
 
   const startDemoCheckout = useCallback(
@@ -222,10 +286,11 @@ export default function CoachesScreen() {
         address: {
           name: user?.name || 'Student',
           email: user?.email || undefined,
+          phone: formatPhoneForZoho(studentPhone),
         },
       });
     },
-    [showError, user?.email, user?.name],
+    [showError, studentPhone, user?.email, user?.name],
   );
 
   const bookDemoOverlay =
@@ -308,6 +373,19 @@ export default function CoachesScreen() {
         </>
       }>
       <Text style={styles.heading}>Find Your Coach</Text>
+
+      {heldReservation && user?.id ? (
+        <PendingDemoPaymentCard
+          reservation={heldReservation}
+          studentId={user.id}
+          studentName={user.name}
+          studentEmail={user.email}
+          studentPhone={studentPhone}
+          onRefresh={() => void loadPendingBooking()}
+          onSuccess={showSuccess}
+          onError={showError}
+        />
+      ) : null}
 
       <StudentCard style={styles.filtersCard}>
         <Text style={styles.sectionTitle}>Smart Filters for Parents</Text>

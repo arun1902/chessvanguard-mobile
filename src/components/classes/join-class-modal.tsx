@@ -15,7 +15,7 @@ import { Brand } from '@/constants/brand';
 import { api, type ClassItem } from '@/services/api';
 import { parseTimeTo24h } from '@/utils/time';
 
-const FIVE_MINUTES_MS = 5 * 60 * 1000;
+const JOIN_WINDOW_MS = 60 * 60 * 1000; // Join opens 60 minutes before class
 const POLL_INTERVAL_MS = 4000;
 
 type Phase = 'waiting-window' | 'waiting-coach' | 'ready';
@@ -38,6 +38,36 @@ function classStartMs(scheduledDate: string, time: string): number {
   return new Date(`${scheduledDate}T${resolveTime24h(time)}:00`).getTime();
 }
 
+function splitCountdown(ms: number) {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(totalSeconds / 86_400);
+  const hours = Math.floor((totalSeconds % 86_400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return { days, hours, minutes, seconds };
+}
+
+function formatClassWhen(scheduledDate: string, time: string): string {
+  const start = new Date(`${scheduledDate}T${resolveTime24h(time)}:00`);
+  if (Number.isNaN(start.getTime())) return `${scheduledDate} · ${time}`;
+  return start.toLocaleString(undefined, {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function CountdownUnit({ value, label }: { value: number; label: string }) {
+  return (
+    <View style={styles.countdownUnit}>
+      <Text style={styles.countdownValue}>{String(value).padStart(2, '0')}</Text>
+      <Text style={styles.countdownLabel}>{label}</Text>
+    </View>
+  );
+}
+
 export function JoinClassModal({ visible, item, onClose }: JoinClassModalProps) {
   const [phase, setPhase] = useState<Phase>('waiting-window');
   const [meetingLink, setMeetingLink] = useState<string | null>(null);
@@ -49,7 +79,7 @@ export function JoinClassModal({ visible, item, onClose }: JoinClassModalProps) 
     () => (item ? classStartMs(item.scheduledDate, item.time) : 0),
     [item],
   );
-  const joinOpensAt = startAt - FIVE_MINUTES_MS;
+  const joinOpensAt = startAt - JOIN_WINDOW_MS;
 
   useEffect(() => {
     if (!visible || !item) {
@@ -97,7 +127,7 @@ export function JoinClassModal({ visible, item, onClose }: JoinClassModalProps) 
     const tick = () => {
       const current = Date.now();
       setNow(current);
-      if (startAt - current <= FIVE_MINUTES_MS) {
+      if (startAt - current <= JOIN_WINDOW_MS) {
         clearInterval(clock);
         if (!pollTimer && !cancelled) startCoachWait();
       } else {
@@ -107,7 +137,7 @@ export function JoinClassModal({ visible, item, onClose }: JoinClassModalProps) 
 
     const clock = setInterval(tick, 1000);
     tick();
-    if (startAt - Date.now() <= FIVE_MINUTES_MS) {
+    if (startAt - Date.now() <= JOIN_WINDOW_MS) {
       clearInterval(clock);
       startCoachWait();
     }
@@ -151,7 +181,9 @@ export function JoinClassModal({ visible, item, onClose }: JoinClassModalProps) 
   };
 
   const msUntilOpen = Math.max(0, joinOpensAt - now);
-  const minutesLeft = Math.ceil(msUntilOpen / 60_000);
+  const countdown = splitCountdown(msUntilOpen);
+  const classWhen = item ? formatClassWhen(item.scheduledDate, item.time) : '';
+  const coachName = item?.coachName?.trim() || 'your coach';
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -172,19 +204,55 @@ export function JoinClassModal({ visible, item, onClose }: JoinClassModalProps) 
           <View style={styles.body}>
             {phase === 'waiting-window' ? (
               <View style={styles.centerBlock}>
-                <View style={[styles.statusCircle, styles.statusMuted]}>
+                <View style={[styles.statusCircle, styles.statusGold]}>
                   <SymbolView
                     name={{ ios: 'clock.fill', android: 'schedule', web: 'schedule' }}
                     size={22}
-                    tintColor={Brand.subtitle}
+                    tintColor={Brand.gold}
                   />
                 </View>
+
+                <Text style={styles.waitingTitle}>Join opens soon</Text>
                 <Text style={styles.statusText}>
-                  You can join starting 5 minutes before class.
+                  You can join from 60 minutes before class starts.
                 </Text>
-                {minutesLeft > 0 ? (
-                  <Text style={styles.hint}>Opens in about {minutesLeft} min</Text>
+
+                {classWhen ? (
+                  <View style={styles.classMetaCard}>
+                    <View style={styles.metaRow}>
+                      <SymbolView
+                        name={{ ios: 'calendar', android: 'calendar_today', web: 'calendar_today' }}
+                        size={14}
+                        tintColor={Brand.navySoft}
+                      />
+                      <Text style={styles.metaText}>{classWhen}</Text>
+                    </View>
+                    <View style={styles.metaRow}>
+                      <SymbolView
+                        name={{ ios: 'person.fill', android: 'person', web: 'person' }}
+                        size={14}
+                        tintColor={Brand.navySoft}
+                      />
+                      <Text style={styles.metaText}>with {coachName}</Text>
+                    </View>
+                  </View>
                 ) : null}
+
+                <Text style={styles.countdownCaption}>Time left until join opens</Text>
+                <View style={styles.countdownRow}>
+                  {countdown.days > 0 ? (
+                    <>
+                      <CountdownUnit value={countdown.days} label="Days" />
+                      <Text style={styles.countdownSep}>:</Text>
+                    </>
+                  ) : null}
+                  <CountdownUnit value={countdown.hours} label="Hours" />
+                  <Text style={styles.countdownSep}>:</Text>
+                  <CountdownUnit value={countdown.minutes} label="Mins" />
+                  <Text style={styles.countdownSep}>:</Text>
+                  <CountdownUnit value={countdown.seconds} label="Secs" />
+                </View>
+                <Text style={styles.hint}>We’ll unlock Join Meeting automatically when the window opens.</Text>
               </View>
             ) : null}
 
@@ -326,28 +394,106 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   statusCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     alignItems: 'center',
     justifyContent: 'center',
   },
   statusMuted: {
     backgroundColor: Brand.inputBackground,
   },
+  statusGold: {
+    backgroundColor: '#FFF8E7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
   statusReady: {
     backgroundColor: '#F0FDF4',
+  },
+  waitingTitle: {
+    color: Brand.navy,
+    fontSize: 18,
+    fontWeight: '800',
+    textAlign: 'center',
   },
   statusText: {
     color: Brand.subtitle,
     fontSize: 14,
     textAlign: 'center',
     lineHeight: 20,
+    paddingHorizontal: 4,
+  },
+  classMetaCard: {
+    width: '100%',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Brand.border,
+    backgroundColor: Brand.inputBackground,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    gap: 8,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  metaText: {
+    flex: 1,
+    color: Brand.navySoft,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  countdownCaption: {
+    marginTop: 4,
+    color: Brand.navy,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  countdownRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 4,
+  },
+  countdownUnit: {
+    flex: 1,
+    minHeight: 68,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: Brand.border,
+    backgroundColor: Brand.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    gap: 2,
+  },
+  countdownValue: {
+    color: Brand.navy,
+    fontSize: 22,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  countdownLabel: {
+    color: Brand.muted,
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.3,
+  },
+  countdownSep: {
+    color: Brand.muted,
+    fontSize: 18,
+    fontWeight: '800',
+    marginBottom: 12,
   },
   hint: {
     color: Brand.muted,
     fontSize: 12,
     textAlign: 'center',
+    lineHeight: 17,
   },
   joinBtn: {
     marginTop: 4,

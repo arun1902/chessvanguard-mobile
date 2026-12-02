@@ -88,3 +88,31 @@ export function isExpectedUci(played: string, expected: string | undefined): boo
     expected.slice(0, 4) === played.slice(0, 4)
   );
 }
+
+export type SolutionStep = {
+  stepNumber: number;
+  color: 'white' | 'black';
+  colorLabel: string;
+  san: string;
+  uci: string;
+  isSetup: boolean;
+};
+
+/** Build annotated solution steps from the original FEN + UCI move list. */
+export function buildSolutionSteps(fen: string, moves: string[]): SolutionStep[] {
+  const game = new Chess(fen);
+  return moves.map((uci, index) => {
+    const color = game.turn();
+    const colorLabel = color === 'w' ? 'White' : 'Black';
+    const result = playUCIMove(game, uci);
+    const san = result?.san ?? `${uci.slice(0, 2)}→${uci.slice(2, 4)}`;
+    return {
+      stepNumber: index + 1,
+      color: color === 'w' ? 'white' : 'black',
+      colorLabel,
+      san,
+      uci,
+      isSetup: index === 0,
+    };
+  });
+}

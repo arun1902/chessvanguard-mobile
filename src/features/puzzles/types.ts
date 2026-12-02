@@ -41,7 +41,9 @@ export type AssignmentBatchDetail = {
 
 export type PracticePuzzle = {
   id: string;
+  lichessId: string;
   rating: number | null;
+  popularity: number | null;
   themes: string[] | null;
   openingTags: string[] | null;
   isSolved: boolean;
@@ -62,8 +64,24 @@ export type CoachPuzzleTheme = {
   id: number;
   key: string;
   label: string;
+  description: string | null;
   themeType: 'system' | 'custom';
   puzzleCount: number;
+  isOwn: boolean;
+};
+
+export type ThemeSelectionPuzzle = {
+  id: string;
+  lichessId: string;
+  rating: number | null;
+  themes: string[] | null;
+  alreadyInTheme: boolean;
+};
+
+export type ThemeSelectionPage = {
+  puzzles: ThemeSelectionPuzzle[];
+  hasMore: boolean;
+  page: number;
 };
 
 export type PuzzleQueueItem = {

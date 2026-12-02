@@ -53,5 +53,6 @@ export type RegistrationSubmissionPayload = {
 export type RegistrationPaymentSession = {
   payments_session_id?: string;
   amount?: number;
+  bypass?: boolean;
   [key: string]: unknown;
 };

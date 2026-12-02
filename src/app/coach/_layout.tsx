@@ -18,6 +18,8 @@ export default function CoachLayout() {
         <Stack.Screen name="students/[studentId]" />
         <Stack.Screen name="assign-puzzle" />
         <Stack.Screen name="puzzles" />
+        <Stack.Screen name="puzzle/[puzzleId]" />
+        <Stack.Screen name="add-theme-puzzles/[themeId]" />
         <Stack.Screen name="classes" />
         <Stack.Screen name="tournament" />
         <Stack.Screen name="profile" />

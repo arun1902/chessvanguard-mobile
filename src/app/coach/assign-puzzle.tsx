@@ -103,6 +103,9 @@ export default function AssignPuzzleScreen() {
   const params = useLocalSearchParams<{
     studentId?: string | string[];
     studentName?: string | string[];
+    puzzleIds?: string | string[];
+    themeId?: string | string[];
+    themeLabel?: string | string[];
   }>();
   const preSelectedStudentId = Array.isArray(params.studentId)
     ? params.studentId[0]
@@ -110,6 +113,19 @@ export default function AssignPuzzleScreen() {
   const preSelectedStudentName = Array.isArray(params.studentName)
     ? params.studentName[0]
     : params.studentName;
+  const preselectedPuzzleIds = useMemo(() => {
+    const raw = Array.isArray(params.puzzleIds) ? params.puzzleIds[0] : params.puzzleIds;
+    if (!raw?.trim()) return [] as string[];
+    return raw
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean)
+      .slice(0, MAX_PUZZLES);
+  }, [params.puzzleIds]);
+  const preselectedThemeIdRaw = Array.isArray(params.themeId) ? params.themeId[0] : params.themeId;
+  const preselectedThemeLabel = Array.isArray(params.themeLabel)
+    ? params.themeLabel[0]
+    : params.themeLabel;
 
   const { showSuccess, showError } = useToast();
   const bounds = useMemo(() => getDueDateBounds(), []);
@@ -129,7 +145,9 @@ export default function AssignPuzzleScreen() {
   const [hasMore, setHasMore] = useState(false);
   const [loadingPuzzles, setLoadingPuzzles] = useState(false);
   const [searched, setSearched] = useState(false);
-  const [selectedPuzzleIds, setSelectedPuzzleIds] = useState<Set<string>>(new Set());
+  const [selectedPuzzleIds, setSelectedPuzzleIds] = useState<Set<string>>(
+    () => new Set(preselectedPuzzleIds),
+  );
 
   const [assignThemeId, setAssignThemeId] = useState<number | null>(null);
   const [assignThemeName, setAssignThemeName] = useState('');
@@ -210,13 +228,56 @@ export default function AssignPuzzleScreen() {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
+      let parsedThemes: CoachPuzzleTheme[] = [];
       try {
         const raw = await api.themes.list();
-        if (!cancelled) setThemes(parseCoachThemes(raw));
+        if (cancelled) return;
+        parsedThemes = parseCoachThemes(raw);
+        setThemes(parsedThemes);
+        if (preselectedThemeLabel) {
+          setFilterThemeLabel(preselectedThemeLabel);
+        } else if (preselectedThemeIdRaw) {
+          const match = parsedThemes.find((theme) => String(theme.id) === preselectedThemeIdRaw);
+          if (match) setFilterThemeLabel(match.label);
+        }
       } catch {
         if (!cancelled) setThemes([]);
       }
-      if (!cancelled) await searchPuzzles(1, false);
+      if (cancelled) return;
+
+      const nextLabel = preselectedThemeLabel
+        || parsedThemes.find((theme) => String(theme.id) === preselectedThemeIdRaw)?.label
+        || ALL_THEMES;
+      const themeKey =
+        nextLabel === ALL_THEMES
+          ? undefined
+          : parsedThemes.find((theme) => theme.label === nextLabel)?.key;
+
+      setLoadingPuzzles(true);
+      setSearched(true);
+      try {
+        const listRaw = await api.puzzles.list({
+          theme: themeKey,
+          page: 1,
+          limit: ITEMS_PER_PAGE,
+        });
+        if (cancelled) return;
+        const parsedList = parsePuzzleListPage(listRaw);
+        setPuzzles(parsedList.puzzles);
+        setHasMore(parsedList.hasMore);
+        setPage(parsedList.page);
+      } catch {
+        if (!cancelled) {
+          setPuzzles([]);
+          setHasMore(false);
+          showError('Unable to load puzzles.');
+        }
+      } finally {
+        if (!cancelled) setLoadingPuzzles(false);
+      }
+      if (!cancelled && preselectedPuzzleIds.length > 0) {
+        setSelectedPuzzleIds(new Set(preselectedPuzzleIds));
+      }
     })();
     return () => {
       cancelled = true;

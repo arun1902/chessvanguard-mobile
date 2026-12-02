@@ -14,10 +14,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { StudentNotificationsSheet } from '@/components/student/notifications-sheet';
+import { StudentProfileMenu } from '@/components/student/profile-menu';
 import { Brand } from '@/constants/brand';
 import { RequireAuth } from '@/features/auth/require-auth';
+import { useAuth } from '@/features/auth/session';
 import { useCvCoins } from '@/hooks/use-cv-coins';
 import { useUnreadCount } from '@/hooks/use-unread-count';
+import { initialsFromName } from '@/utils/format';
 
 type StudentPageProps = {
   title: string;
@@ -27,6 +30,8 @@ type StudentPageProps = {
   overlay?: ReactNode;
   contentStyle?: StyleProp<ViewStyle>;
   showBack?: boolean;
+  /** Home icon that jumps to the student dashboard. Defaults on. */
+  showHome?: boolean;
 };
 
 export function StudentPage({
@@ -36,10 +41,14 @@ export function StudentPage({
   overlay,
   contentStyle,
   showBack = true,
+  showHome = true,
 }: StudentPageProps) {
+  const { user } = useAuth();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const { coins } = useCvCoins();
   const { count: notificationCount } = useUnreadCount();
+  const initials = initialsFromName(user?.name?.trim() || 'Student', 'S');
 
   return (
     <RequireAuth allowedRoles={['Student']}>
@@ -91,6 +100,28 @@ export function StudentPage({
                   </View>
                 ) : null}
               </Pressable>
+              {showHome ? (
+                <Pressable
+                  onPress={() => router.replace('/dashboard')}
+                  style={styles.iconButton}
+                  accessibilityRole="button"
+                  accessibilityLabel="Home"
+                  hitSlop={8}>
+                  <SymbolView
+                    name={{ ios: 'house.fill', android: 'home', web: 'home' }}
+                    size={16}
+                    tintColor={Brand.navySoft}
+                  />
+                </Pressable>
+              ) : null}
+              <Pressable
+                onPress={() => setMenuOpen(true)}
+                style={styles.avatar}
+                accessibilityRole="button"
+                accessibilityLabel="Profile menu"
+                hitSlop={8}>
+                <Text style={styles.avatarText}>{initials}</Text>
+              </Pressable>
             </View>
           </View>
 
@@ -107,6 +138,7 @@ export function StudentPage({
           visible={notificationsOpen}
           onClose={() => setNotificationsOpen(false)}
         />
+        <StudentProfileMenu visible={menuOpen} onClose={() => setMenuOpen(false)} />
         {overlay}
       </View>
     </RequireAuth>
@@ -233,6 +265,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: Brand.white,
+  },
+  avatar: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: Brand.navySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: {
+    color: Brand.white,
+    fontSize: 13,
+    fontWeight: '800',
   },
   badge: {
     position: 'absolute',

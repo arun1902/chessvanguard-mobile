@@ -17,6 +17,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     ...config,
     name: config.name ?? 'chessvanguard-mobile',
     slug: config.slug ?? 'chessvanguard-mobile',
+    // Lichess OAuth requires reverse-domain custom schemes (not short names / exp://).
+    scheme: 'com.chessvanguard.mobile',
     android: {
       ...(typeof config.android === 'object' && config.android ? config.android : {}),
       package: 'com.chessvanguard.mobile',

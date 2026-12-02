@@ -1,11 +1,11 @@
 import * as Linking from 'expo-linking';
+import { router, type Href } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { PrimaryButton, StudentCard, StudentPage } from '@/components/student/student-page';
 import { Brand } from '@/constants/brand';
 import { useAuth } from '@/features/auth/session';
-import { startLichessOAuth } from '@/features/lichess/oauth';
 import { api, ApiError } from '@/services/api';
 
 const TABS = ['Online Tournaments', 'Offline Tournaments'] as const;
@@ -161,13 +161,17 @@ export default function TournamentsScreen() {
   }, [user?.id]);
 
   useEffect(() => {
-    void load();
+    void (async () => {
+      await load();
+    })();
   }, [load]);
 
   const connectLichess = async () => {
     if (!user?.id) return;
     setConnecting(true);
     try {
+      // Lazy-load so a missing native crypto module cannot crash the route on open.
+      const { startLichessOAuth } = await import('@/features/lichess/oauth');
       const oauth = await startLichessOAuth();
       if (!oauth) {
         Alert.alert('Cancelled', 'Lichess connection was cancelled.');
@@ -333,7 +337,7 @@ export default function TournamentsScreen() {
                     </Text>
                   </View>
                   <PrimaryButton
-                    label={joining ? 'Joining…' : 'Join'}
+                    label={joining ? 'Joining…' : 'Join Tournament'}
                     onPress={() => void joinOnline(item)}
                     disabled={joining}
                   />
@@ -365,6 +369,12 @@ export default function TournamentsScreen() {
                         .join(' · ')}
                     </Text>
                   </View>
+                  <PrimaryButton
+                    label="Register"
+                    onPress={() =>
+                      router.push(`/tournament-register/${item.id}` as Href)
+                    }
+                  />
                 </View>
               ))
             )}

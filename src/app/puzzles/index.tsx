@@ -1,5 +1,5 @@
-import { router, type Href } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams, type Href } from 'expo-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -33,10 +33,19 @@ const TABS = ['My Quests', 'Practice Grounds'] as const;
 const VIEW_OPTIONS = ['Student', 'Parent'] as const;
 const DIFFICULTIES: DifficultyPreset[] = ['Easy', 'Medium', 'Hard'];
 
+function tabFromParam(value: string | string[] | undefined): (typeof TABS)[number] {
+  const raw = Array.isArray(value) ? value[0] : value;
+  const normalized = (raw ?? '').toLowerCase();
+  if (normalized === 'practice' || normalized === 'practice-grounds') return 'Practice Grounds';
+  return 'My Quests';
+}
+
 export default function PuzzlesScreen() {
   const { user } = useAuth();
+  const params = useLocalSearchParams<{ tab?: string }>();
   const studentId = user?.id;
-  const [activeTab, setActiveTab] = useState<(typeof TABS)[number]>('My Quests');
+  // Website-style sync: /puzzles?tab=practice | quests
+  const activeTab = tabFromParam(params.tab);
   const [viewAs, setViewAs] = useState<(typeof VIEW_OPTIONS)[number]>('Student');
 
   const [quests, setQuests] = useState<StudentQuestSummary[]>([]);
@@ -63,31 +72,37 @@ export default function PuzzlesScreen() {
   const isPractice = activeTab === 'Practice Grounds';
   const isParentView = viewAs === 'Parent';
 
-  const loadQuests = useCallback(async () => {
+  const hasLoadedRef = useRef(false);
+
+  const loadQuests = useCallback(async (soft = false) => {
     if (!studentId) return;
-    setQuestsLoading(true);
-    setQuestsError(null);
+    if (!soft) {
+      setQuestsLoading(true);
+      setQuestsError(null);
+    }
     try {
       const raw = await api.students.getQuests(studentId);
       setQuests(parseQuestSummaries(raw));
     } catch {
-      setQuests([]);
-      setQuestsError('Unable to load quests right now.');
+      if (!soft) {
+        setQuests([]);
+        setQuestsError('Unable to load quests right now.');
+      }
     } finally {
       setQuestsLoading(false);
     }
   }, [studentId]);
 
-  const loadWeekly = useCallback(async () => {
+  const loadWeekly = useCallback(async (soft = false) => {
     if (!studentId) return;
-    setWeeklyLoading(true);
+    if (!soft) setWeeklyLoading(true);
     try {
       const raw = await api.students.getWeeklyReport(studentId, {
         view: viewAs === 'Parent' ? 'parent' : undefined,
       });
       setWeekly(parseWeeklyReport(raw));
     } catch {
-      setWeekly(null);
+      if (!soft) setWeekly(null);
     } finally {
       setWeeklyLoading(false);
     }
@@ -106,14 +121,26 @@ export default function PuzzlesScreen() {
     }
   }, []);
 
-  useEffect(() => {
-    void loadQuests();
-    void loadThemesAndCount();
-  }, [loadQuests, loadThemesAndCount]);
+  // Refresh progress whenever this screen is shown (e.g. after solving puzzles).
+  useFocusEffect(
+    useCallback(() => {
+      void (async () => {
+        const soft = hasLoadedRef.current;
+        await Promise.all([
+          loadQuests(soft),
+          loadWeekly(soft),
+          soft ? Promise.resolve() : loadThemesAndCount(),
+        ]);
+        hasLoadedRef.current = true;
+      })();
+    }, [loadQuests, loadWeekly, loadThemesAndCount])
+  );
 
-  useEffect(() => {
-    if (!isPractice) void loadWeekly();
-  }, [isPractice, loadWeekly]);
+  const selectTab = useCallback((tab: (typeof TABS)[number]) => {
+    router.setParams({
+      tab: tab === 'Practice Grounds' ? 'practice' : 'quests',
+    });
+  }, []);
 
   const searchPractice = useCallback(
     async (page = 1, append = false) => {
@@ -173,7 +200,7 @@ export default function PuzzlesScreen() {
           return (
             <Pressable
               key={tab}
-              onPress={() => setActiveTab(tab)}
+              onPress={() => selectTab(tab)}
               style={[styles.tab, active ? styles.tabActive : null]}
               accessibilityRole="tab"
               accessibilityState={{ selected: active }}>
@@ -334,26 +361,58 @@ export default function PuzzlesScreen() {
                   quest.total_puzzles > 0
                     ? Math.round((quest.solved_puzzles / quest.total_puzzles) * 100)
                     : 0;
+                const done = quest.total_puzzles > 0 && quest.solved_puzzles >= quest.total_puzzles;
+                const overdue = quest.status === 'overdue' || quest.days_left < 0;
                 return (
                   <Pressable
                     key={quest.batch_id}
                     onPress={() => router.push(`/puzzles/quest/${quest.batch_id}` as Href)}
-                    style={styles.questPressable}
-                    accessibilityRole="button">
+                    style={({ pressed }) => [
+                      styles.questPressable,
+                      pressed ? styles.questPressed : null,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Open quest ${quest.quest_name}`}>
                     <StudentCard style={styles.questItem}>
                       <View style={styles.questTop}>
-                        <Text style={styles.questEmoji}>{themeEmoji(quest.quest_name)}</Text>
+                        <View style={styles.questEmojiWrap}>
+                          <Text style={styles.questEmoji}>{themeEmoji(quest.quest_name)}</Text>
+                        </View>
                         <View style={styles.questCopy}>
-                          <Text style={styles.questName}>{quest.quest_name}</Text>
-                          <Text style={styles.questMeta}>
-                            {quest.solved_puzzles}/{quest.total_puzzles} puzzles · {quest.days_left}{' '}
-                            days left
+                          <Text style={styles.questName} numberOfLines={2}>
+                            {quest.quest_name}
                           </Text>
+                          <Text style={styles.questMeta}>
+                            {quest.solved_puzzles}/{quest.total_puzzles} puzzles
+                            {done
+                              ? ' · Complete'
+                              : overdue
+                                ? ' · Overdue'
+                                : ` · ${quest.days_left} day${quest.days_left === 1 ? '' : 's'} left`}
+                          </Text>
+                        </View>
+                        <View
+                          style={[
+                            styles.questPercent,
+                            done ? styles.questPercentDone : null,
+                            overdue && !done ? styles.questPercentOverdue : null,
+                          ]}>
+                          <Text style={styles.questPercentText}>{percent}%</Text>
                         </View>
                       </View>
                       <View style={styles.barTrack}>
-                        <View style={[styles.barFill, { width: `${percent}%` }]} />
+                        <View
+                          style={[
+                            styles.barFill,
+                            { width: `${percent}%` },
+                            done ? styles.barFillDone : null,
+                            overdue && !done ? styles.barFillOverdue : null,
+                          ]}
+                        />
                       </View>
+                      <Text style={styles.questAction}>
+                        {done ? 'Review quest' : quest.solved_puzzles > 0 ? 'Continue' : 'Start'}
+                      </Text>
                     </StudentCard>
                   </Pressable>
                 );
@@ -569,20 +628,34 @@ const styles = StyleSheet.create({
   questPressable: {
     borderRadius: 16,
   },
+  questPressed: {
+    opacity: 0.94,
+  },
   questItem: {
-    gap: 10,
+    gap: 12,
   },
   questTop: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 12,
     alignItems: 'center',
   },
+  questEmojiWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFF8E7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
   questEmoji: {
-    fontSize: 24,
+    fontSize: 22,
   },
   questCopy: {
     flex: 1,
     gap: 2,
+    minWidth: 0,
   },
   questName: {
     color: Brand.navy,
@@ -593,6 +666,25 @@ const styles = StyleSheet.create({
     color: Brand.subtitle,
     fontSize: 12,
   },
+  questPercent: {
+    minWidth: 46,
+    height: 46,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Brand.navy,
+  },
+  questPercentDone: {
+    backgroundColor: '#15803D',
+  },
+  questPercentOverdue: {
+    backgroundColor: Brand.error,
+  },
+  questPercentText: {
+    color: Brand.white,
+    fontSize: 12,
+    fontWeight: '800',
+  },
   barTrack: {
     height: 8,
     borderRadius: 999,
@@ -601,6 +693,18 @@ const styles = StyleSheet.create({
   },
   barFill: {
     height: '100%',
+    borderRadius: 999,
     backgroundColor: Brand.gold,
+  },
+  barFillDone: {
+    backgroundColor: '#22C55E',
+  },
+  barFillOverdue: {
+    backgroundColor: Brand.error,
+  },
+  questAction: {
+    color: Brand.navySoft,
+    fontSize: 12,
+    fontWeight: '800',
   },
 });

@@ -8,6 +8,8 @@ import type {
   PuzzleThemeOption,
   SharedPuzzleDetail,
   StudentQuestSummary,
+  ThemeSelectionPage,
+  ThemeSelectionPuzzle,
 } from '@/features/puzzles/types';
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -145,7 +147,9 @@ export function parsePuzzleListPage(raw: unknown): PuzzleListPage {
       if (!id) return null;
       return {
         id,
+        lichessId: asString(puzzle.lichessId ?? puzzle.lichess_id, id),
         rating: asNumber(puzzle.rating),
+        popularity: asNumber(puzzle.popularity),
         themes: asStringArray(puzzle.themes),
         openingTags: asStringArray(puzzle.openingTags ?? puzzle.opening_tags),
         isSolved: asBoolean(puzzle.is_solved ?? puzzle.isSolved),
@@ -191,15 +195,53 @@ export function parseCoachThemes(raw: unknown): CoachPuzzleTheme[] {
       const rawType = asString(theme.themeType ?? theme.theme_type, 'system');
       const themeType: CoachPuzzleTheme['themeType'] =
         rawType === 'custom' ? 'custom' : 'system';
+      const ownFlag = theme.is_own ?? theme.isOwn;
+      const isOwn =
+        typeof ownFlag === 'boolean' ? ownFlag : themeType === 'custom';
       return {
         id,
         key,
         label,
+        description: asString(theme.description) || null,
         themeType,
         puzzleCount: asNumber(theme.puzzleCount ?? theme.puzzle_count) ?? 0,
+        isOwn,
       } satisfies CoachPuzzleTheme;
     })
     .filter((item): item is CoachPuzzleTheme => item != null);
+}
+
+export function parseThemeSelectionPage(raw: unknown): ThemeSelectionPage {
+  const record = asRecord(raw);
+  const list = Array.isArray(raw)
+    ? raw
+    : Array.isArray(record?.puzzles)
+      ? record.puzzles
+      : [];
+
+  const puzzles: ThemeSelectionPuzzle[] = list
+    .map((item) => {
+      const puzzle = asRecord(item);
+      if (!puzzle) return null;
+      const id = asString(puzzle.id);
+      if (!id) return null;
+      return {
+        id,
+        lichessId: asString(puzzle.lichessId ?? puzzle.lichess_id, id),
+        rating: asNumber(puzzle.rating),
+        themes: asStringArray(puzzle.themes),
+        alreadyInTheme: asBoolean(
+          puzzle.alreadyInTheme ?? puzzle.already_in_theme ?? puzzle.inTheme,
+        ),
+      } satisfies ThemeSelectionPuzzle;
+    })
+    .filter((item): item is ThemeSelectionPuzzle => item != null);
+
+  return {
+    puzzles,
+    hasMore: asBoolean(record?.hasMore ?? record?.has_more),
+    page: asNumber(record?.page) ?? 1,
+  };
 }
 
 export function parseCount(raw: unknown): number {

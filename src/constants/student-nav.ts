@@ -85,6 +85,7 @@ export const STATION_ROUTES: Record<string, StudentNavItem['href']> = {
   coaches: '/coaches',
   tournaments: '/tournaments',
   training: '/classes',
+  puzzles: '/puzzles',
   fame: '/hall-of-fame',
   support: '/support',
 };

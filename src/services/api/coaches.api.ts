@@ -33,8 +33,6 @@ export const coachHiringApi = {
   checkLichess: (username: string) => publicHttp.get<ApiRecord>(E.hiringCheckLichess(username)),
   checkChessCom: (username: string) => publicHttp.get<ApiRecord>(E.hiringCheckChessCom(username)),
   submit: (payload: ApiRecord) => publicHttp.post<ApiRecord>(E.hiringSubmit, payload),
-  getProfilePictureUploadUrl: (payload: ProfilePictureUploadPayload) =>
-    http.post<UploadUrlResponse>(E.profilePictureUploadUrl, payload),
 };
 
 export const coachesApi = {
@@ -45,6 +43,9 @@ export const coachesApi = {
   getDetails: (coachId: string) => http.get<CoachProfile>(E.details(coachId)),
   getResumeDownloadUrl: (coachId: string) => http.get<ApiRecord>(E.resume(coachId)),
   update: (coachId: string, payload: UpdateCoachPayload) => http.put<ApiRecord>(E.update(coachId), payload),
+  /** Presigned URL for uploading a coach profile picture. */
+  getProfilePictureUploadUrl: (payload: ProfilePictureUploadPayload) =>
+    http.post<UploadUrlResponse>(E.profilePictureUploadUrl, payload),
 
   /** Bookable slots for a coach. `date` (YYYY-MM-DD) is required unless type is `Regular`. */
   getTimings: (coachId: string, { date, type = 'Demo' }: CoachTimingsQuery = {}) =>
